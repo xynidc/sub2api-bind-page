@@ -1,0 +1,3 @@
+blacklist.txt
+bind_data/
+*.log
