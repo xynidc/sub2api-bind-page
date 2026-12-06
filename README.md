@@ -2,6 +2,8 @@
 
 Sub2API 的 QQ 绑定码生成页，单文件 PHP，无需数据库。配合 AstrBot 插件 [astrbot_plugin_sub2api_checkin](https://github.com/xynidc/astrbot_plugin_sub2api_checkin) 使用：已登录 Sub2API 的用户在这里生成 8 位一次性密钥（10 分钟有效），回到 QQ 群发送 `/<指令前缀> link 密钥` 完成平台账号绑定。
 
+页面同时提供「QQ 号换绑」：生成换绑密钥后，用新 QQ 完成绑定，机器人会自动解绑同一站点账户下的旧 QQ。
+
 ## 文件说明
 
 | 文件 | 说明 |
@@ -41,6 +43,7 @@ location / {
 | `CODE_TTL` | `600` | 绑定码有效期（秒） |
 | `MAX_PER_IP` | `10` | 每 IP 每天最多生成的绑定码数量 |
 | `SITE_NAME` | `Sub2API` | 页面展示的站点名 |
+| `COMMAND_PREFIX` | `api` | 与插件「指令前缀」一致，用于页面内的指令提示 |
 | `BLACKLIST_FILE` | `blacklist.txt` | 黑名单文件路径 |
 
 ## 机器人接口
@@ -54,6 +57,8 @@ location / {
 | `?api=blacklist&code=&sign=<签名>` | 下发黑名单 `{邮箱: 原因}` |
 
 成功返回 `{"ok": true, ...}`，失败返回 `{"ok": false, "error": "..."}`。
+
+`verify` 成功时额外返回 `mode`：普通绑定为 `bind`，通过「QQ 号换绑」生成的密钥为 `rebind`，插件据此在新 QQ 绑定成功后解绑旧 QQ。
 
 ## 黑名单格式
 

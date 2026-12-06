@@ -12,7 +12,8 @@
  * 机器人验码接口（本文件同时提供）：
  *   GET index.php?api=verify&code=<绑定码>&sign=<HMAC_SHA256(SHARED_SECRET, "verify:" . code)>
  *   GET index.php?api=consume&code=<绑定码>&sign=<HMAC_SHA256(SHARED_SECRET, "consume:" . code)>
- *   返回 {"ok":true,"email":"...","qq":"..."} 或 {"ok":false,"error":"..."}
+ *   返回 {"ok":true,"email":"...","qq":"...","mode":"bind|rebind"} 或 {"ok":false,"error":"..."}
+ *   mode=rebind 表示通过页面「QQ 号换绑」生成，机器人绑定新 QQ 后会解绑旧 QQ。
  *   verify 只查询不核销；consume 核销绑定码（一次性语义生效点）。
  *
  * 部署：
@@ -30,6 +31,7 @@ const SHARED_SECRET = '请修改为一串随机长密钥';   // 与机器人插�
 const CODE_TTL      = 600;       // 绑定码有效期（秒）
 const MAX_PER_IP    = 10;        // 每 IP 每天最多生成的绑定码数量
 const SITE_NAME     = 'Sub2API'; // 页面展示的站点名
+const COMMAND_PREFIX = 'api';    // 与机器人插件配置的「指令前缀」保持一致
 const DATA_DIR      = __DIR__ . '/bind_data';
 const DATA_FILE     = DATA_DIR . '/bindings.json';
 // 绑定码字符集（去掉易混淆的 0/O/1/I/L）
@@ -85,6 +87,7 @@ if (isset($_GET['api']) && in_array($_GET['api'], ['verify', 'consume', 'blackli
         'ok'    => true,
         'email' => (string)$item['email'],
         'qq'    => '',
+        'mode'  => (string)($item['mode'] ?? 'bind'),
     ]);
     exit;
 }
@@ -92,9 +95,11 @@ if (isset($_GET['api']) && in_array($_GET['api'], ['verify', 'consume', 'blackli
 // ==================== 生成绑定码 ====================
 $notice = '';
 $code_shown = '';
+$code_mode = 'bind';
 $auto_email = strtolower(trim((string)($_POST['auto_email'] ?? '')));
 $manual_email = strtolower(trim((string)($_POST['manual_email'] ?? '')));
 $email = $manual_email !== '' ? $manual_email : $auto_email;
+$req_mode = (($_POST['action'] ?? '') === 'rebind') ? 'rebind' : 'bind';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -121,6 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'email'      => $email,
                 'created_at' => time(),
                 'used'       => false,
+                'mode'       => $req_mode,
             ];
             $db['ip'][$today][$ip] = $ip_count + 1;
             if (count($db['ip']) > 7) { // 只保留近 7 天的 IP 计数
@@ -129,6 +135,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             db_save($db);
             $code_shown = $code;
+            $code_mode = $req_mode;
         }
     }
 }
@@ -267,6 +274,11 @@ if(!c&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches){do
     cursor: pointer; transition: background .15s;
   }
   button:hover { background: var(--primary-h); }
+  button.secondary {
+    background: transparent; color: var(--primary); border: 1px solid var(--border);
+    margin-top: 10px;
+  }
+  button.secondary:hover { background: var(--bg); }
   .notice {
     margin-top: 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px;
     background: var(--warn-bg); color: var(--warn-text); line-height: 1.6;
@@ -303,7 +315,7 @@ if(!c&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches){do
 
   <div class="card">
     <h1>QQ 绑定密钥</h1>
-    <p class="desc">生成一次性密钥，到 QQ 群发送绑定指令后，即可每天在群里签到领取额度。</p>
+    <p class="desc">生成一次性密钥，到 QQ 群发送绑定指令后，即可每天在群里签到领取额度。需要更换绑定的 QQ 号时可使用「QQ 号换绑」。</p>
 
     <div id="autoBox" class="notice" style="display:none;"></div>
 
@@ -314,7 +326,8 @@ if(!c&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches){do
         <input name="manual_email" type="email" placeholder="你注册本站时使用的邮箱"
                value="<?= e($manual_email) ?>">
       </div>
-      <button type="submit">生成绑定密钥</button>
+      <button type="submit" name="action" value="bind">生成绑定密钥</button>
+      <button type="submit" name="action" value="rebind" class="secondary">QQ 号换绑</button>
     </form>
 
     <script>
@@ -351,14 +364,26 @@ if(!c&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches){do
 
     <?php if ($code_shown !== ''): ?>
     <div class="result">
-      <div style="font-size:13px;color:var(--muted);">你的绑定密钥（<?= (int)floor(CODE_TTL / 60) ?> 分钟内有效，仅可使用一次）</div>
+      <div style="font-size:13px;color:var(--muted);">
+        <?= $code_mode === 'rebind' ? '你的换绑密钥' : '你的绑定密钥' ?>（<?= (int)floor(CODE_TTL / 60) ?> 分钟内有效，仅可使用一次）
+      </div>
       <div class="code"><?= e($code_shown) ?></div>
+      <?php if ($code_mode === 'rebind'): ?>
+      <ol>
+        <li>用<b>新的 QQ 号</b>打开 QQ 群，在聊天框发送：</li>
+        <li><code>/<?= e(COMMAND_PREFIX) ?> link <?= e($code_shown) ?></code></li>
+        <li>若机器人提示尚未绑定 QQ 号，用新 QQ 发送 <code>/<?= e(COMMAND_PREFIX) ?> bind</code> 按提示完成绑定</li>
+        <li>新 QQ 绑定成功后，原 QQ 号将自动解除绑定</li>
+        <li>之后每天发送 <code>/<?= e(COMMAND_PREFIX) ?> checkin</code> 并回答人机验证即可领取随机额度</li>
+      </ol>
+      <?php else: ?>
       <ol>
         <li>打开 QQ 群，在聊天框发送：</li>
-        <li><code>/api link <?= e($code_shown) ?></code></li>
-        <li>若机器人提示尚未绑定 QQ 号，发送 <code>/api bind</code> 按提示完成 QQ 号绑定</li>
-        <li>之后每天发送 <code>/api checkin</code> 并回答人机验证即可领取随机额度</li>
+        <li><code>/<?= e(COMMAND_PREFIX) ?> link <?= e($code_shown) ?></code></li>
+        <li>若机器人提示尚未绑定 QQ 号，发送 <code>/<?= e(COMMAND_PREFIX) ?> bind</code> 按提示完成 QQ 号绑定</li>
+        <li>之后每天发送 <code>/<?= e(COMMAND_PREFIX) ?> checkin</code> 并回答人机验证即可领取随机额度</li>
       </ol>
+      <?php endif; ?>
     </div>
     <?php endif; ?>
 
@@ -366,8 +391,8 @@ if(!c&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches){do
       <b>说明</b><br>
       · 绑定密钥 10 分钟内有效，使用一次后立即失效；<br>
       · 账户邮箱自动从登录状态识别，未登录时请先登录控制台；<br>
-      · 密钥在群内发送 /api link 后 10 分钟内需完成 QQ 号绑定，否则需重新生成；<br>
-      · 如需换绑，解绑后重新生成绑定密钥即可。
+      · 密钥在群内发送 /<?= e(COMMAND_PREFIX) ?> link 后 10 分钟内需完成 QQ 号绑定，否则需重新生成；<br>
+      · 如需换绑 QQ 号，点击「QQ 号换绑」生成换绑密钥，用新 QQ 完成绑定后旧 QQ 自动解绑。
     </div>
   </div>
 
